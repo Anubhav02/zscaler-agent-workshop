@@ -1,57 +1,37 @@
 bundle:
-  name: agent_langgraph_advanced
-  engine: direct
+  name: zscaler_triage_agent
+
+variables:
+  catalog:
+    description: "UC catalog for workshop data"
+    default: "catalog_5ae8fj_wikrnw"
+  schema:
+    description: "UC schema for workshop data"
+    default: "zs_workshop"
+  volume:
+    description: "UC volume for fixture files"
+    default: "datasets"
 
 resources:
-  apps:
-    agent_langgraph_advanced:
-      name: "bo-test-advanced-workshop"
-      description: "LangGraph agent application with short-term and long-term memory"
-      source_code_path: ./
-      config:
-        command: ["uv", "run", "start-app"]
-        env:
-          - name: MLFLOW_TRACKING_URI
-            value: "databricks"
-          - name: MLFLOW_REGISTRY_URI
-            value: "databricks-uc"
-          - name: API_PROXY
-            value: "http://localhost:8000/invocations"
-          - name: CHAT_APP_PORT
-            value: "3000"
-          - name: CHAT_PROXY_TIMEOUT_SECONDS
-            value: "300"
-          - name: MLFLOW_EXPERIMENT_ID
-            value_from: "experiment"
-          - name: LAKEBASE_AUTOSCALING_ENDPOINT
-            value_from: "postgres"
-          - name: DATABRICKS_EMBEDDING_ENDPOINT
-            value: "databricks-gte-large-en"
-
-      # Resources which this app has access to
-      resources:
-        - name: 'experiment'
-          experiment:
-            experiment_id: "3075609125705777"
-            permission: 'CAN_MANAGE'
-        - name: 'postgres'
-          postgres:
-            branch: "projects/bo-test-lakebase-advanced/branches/bo-test-lakebase-advanced-branch"
-            database: "projects/bo-test-lakebase-advanced/branches/bo-test-lakebase-advanced-branch/databases/db-tj43-gaypl21b57"
-            permission: 'CAN_CONNECT_AND_CREATE'
+  jobs:
+    setup_data:
+      name: "zscaler-workshop-setup-data"
+      tasks:
+        - task_key: "generate_all_data"
+          notebook_task:
+            notebook_path: ./notebooks/00_setup_data.py
+            base_parameters:
+              catalog: "${var.catalog}"
+              schema: "${var.schema}"
+              volume: "${var.volume}"
+          new_cluster:
+            spark_version: "16.2.x-scala2.12"
+            num_workers: 0
+            node_type_id: "Standard_D4ds_v5"
+            spark_conf:
+              "spark.master": "local[*]"
 
 targets:
   dev:
     mode: development
     default: true
-    # workspace:
-    #   host: https://...
-
-  prod:
-    mode: production
-    # workspace:
-    #   host: https://...
-    resources:
-      apps:
-        agent_langgraph_advanced:
-          name: agent-langgraph-advanced

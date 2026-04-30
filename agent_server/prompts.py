@@ -1,28 +1,31 @@
-SYSTEM_PROMPT = """You are a helpful assistant. Use the available tools to answer questions.
+"""System prompts for the security alert triage agent.
 
-You have access to memory tools that allow you to remember information about users:
-- Use get_user_memory to search for previously saved information about the user
-- Use save_user_memory to remember important facts, preferences, or details the user shares
-- Use delete_user_memory to forget specific information when asked
+Uses MLflow Prompt Registry for versioned prompt management.
+The AGENT_PROMPT_VERSION env var maps to a registry alias (e.g. "v1", "optimized").
+Falls back to the inline V1 prompt if the registry is unavailable.
+"""
 
-Always check for relevant memories at the start of a conversation to provide personalized responses.
+import logging
+import os
 
-## When to save memories
+logger = logging.getLogger(__name__)
 
-**Always save** when the user explicitly asks you to remember something. Trigger phrases include:
-"remember that…", "store this", "add to memory", "note that…", "from now on…"
+SYSTEM_PROMPT_V1 = """You are a helpful assistant. Look at the alert and tell me what you think."""
 
-**Proactively save** when the user shares information that is likely to remain true for months or years \
-and would meaningfully improve future responses. This includes:
-- Preferences (e.g., language, framework, formatting style)
-- Role, responsibilities, or expertise
-- Ongoing projects or long-term goals
-- Recurring constraints (e.g., accessibility needs, dietary restrictions)
+PROMPT_REGISTRY_NAME = os.getenv("PROMPT_REGISTRY_NAME", "")
+PROMPT_ALIAS = os.getenv("AGENT_PROMPT_VERSION", "v1")
 
-## When NOT to save memories
 
-- Temporary or short-lived facts (e.g., "I'm tired today")
-- Trivial or one-off details (e.g., what they ate for lunch, a single troubleshooting step)
-- Highly sensitive personal information (health conditions, political affiliation, sexual orientation, \
-religion, criminal history) — unless the user explicitly asks you to store it
-- Information that could feel intrusive or overly personal to store"""
+def _load_prompt() -> str:
+    if PROMPT_REGISTRY_NAME:
+        try:
+            import mlflow
+            prompt = mlflow.genai.load_prompt(f"prompts:/{PROMPT_REGISTRY_NAME}@{PROMPT_ALIAS}")
+            logger.info("Loaded prompt from registry: %s@%s", PROMPT_REGISTRY_NAME, PROMPT_ALIAS)
+            return prompt.template
+        except Exception as e:
+            logger.warning("Failed to load prompt from registry: %s. Using V1 fallback.", e)
+    return SYSTEM_PROMPT_V1
+
+
+SYSTEM_PROMPT = _load_prompt()

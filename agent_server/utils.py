@@ -1,15 +1,11 @@
 import json
 import logging
-import os
 import time as time_mod
-from typing import Any, AsyncGenerator, AsyncIterator, Optional
+from typing import Any, AsyncGenerator, AsyncIterator
 from uuid import uuid4
 
 import uuid_utils
-from databricks.sdk import WorkspaceClient
-from databricks_langchain import DatabricksMCPServer, DatabricksMultiServerMCPClient
 from langchain_core.messages import AIMessageChunk, ToolMessage
-from mlflow.genai.agent_server import get_request_headers
 from mlflow.types.responses import (
     ResponsesAgentRequest,
     ResponsesAgentStreamEvent,
@@ -20,10 +16,6 @@ from mlflow.types.responses import (
 
 
 def _get_or_create_thread_id(request: ResponsesAgentRequest) -> str:
-    # priority of getting thread id:
-    # 1. Use thread id from custom inputs
-    # 2. Use conversation id from ChatContext https://mlflow.org/docs/latest/api_reference/python_api/mlflow.types.html#mlflow.types.agent.ChatContext
-    # 3. Generate random UUID
     ci = dict(request.custom_inputs or {})
 
     if "thread_id" in ci and ci["thread_id"]:
@@ -33,38 +25,6 @@ def _get_or_create_thread_id(request: ResponsesAgentRequest) -> str:
         return str(request.context.conversation_id)
 
     return str(uuid_utils.uuid7())
-
-
-def _is_databricks_app_env() -> bool:
-    """Check if running in a Databricks App environment."""
-    return bool(os.getenv("DATABRICKS_APP_NAME"))
-
-
-def init_mcp_client(workspace_client: WorkspaceClient) -> DatabricksMultiServerMCPClient:
-    host_name = get_databricks_host_from_env()
-    return DatabricksMultiServerMCPClient(
-        [
-            DatabricksMCPServer(
-                name="system-ai",
-                url=f"{host_name}/api/2.0/mcp/functions/system/ai",
-                workspace_client=workspace_client,
-            ),
-        ]
-    )
-
-
-def get_user_workspace_client() -> WorkspaceClient:
-    token = get_request_headers().get("x-forwarded-access-token")
-    return WorkspaceClient(token=token, auth_type="pat")
-
-
-def get_databricks_host_from_env() -> Optional[str]:
-    try:
-        w = WorkspaceClient()
-        return w.config.host
-    except Exception as e:
-        logging.exception("Error getting databricks host from env: %s", e)
-        return None
 
 
 _FAKE_ID_PREFIX = "resp_placeholder_"
