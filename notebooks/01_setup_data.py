@@ -15,26 +15,20 @@
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 0. Parameters
+# MAGIC ## 0. Load workshop configuration
+# MAGIC
+# MAGIC All catalog / schema / volume / endpoint names live in `00_config`.
+# MAGIC Edit the widgets in that notebook (or the bundle variables in `databricks.yml`)
+# MAGIC to retarget — never hardcode names here.
 
 # COMMAND ----------
 
-dbutils.widgets.text("catalog", "catalog_5ae8fj_wikrnw", "UC Catalog")
-dbutils.widgets.text("schema", "zs_workshop", "UC Schema")
-dbutils.widgets.text("volume", "datasets", "UC Volume")
-dbutils.widgets.text("generation_model", "databricks-claude-sonnet-4-5", "LLM for eval generation")
+# MAGIC %run ./00_config
 
-CATALOG = dbutils.widgets.get("catalog")
-SCHEMA = dbutils.widgets.get("schema")
-VOLUME = dbutils.widgets.get("volume")
-MODEL = dbutils.widgets.get("generation_model")
+# COMMAND ----------
 
-VOLUME_PATH = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}"
-print(f"Catalog:  {CATALOG}")
-print(f"Schema:   {SCHEMA}")
-print(f"Volume:   {VOLUME}")
-print(f"Model:    {MODEL}")
-print(f"Vol path: {VOLUME_PATH}")
+# Alias the eval-generation LLM to the same endpoint used by the agent.
+MODEL = LLM_ENDPOINT
 
 # COMMAND ----------
 
@@ -43,9 +37,10 @@ print(f"Vol path: {VOLUME_PATH}")
 
 # COMMAND ----------
 
-spark.sql(f"CREATE CATALOG IF NOT EXISTS {CATALOG}")
-spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.{SCHEMA}")
-spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOG}.{SCHEMA}.{VOLUME}")
+# Use backtick-quoted identifiers so names with hyphens (e.g. `zscaler-demo`) parse correctly.
+spark.sql(f"CREATE CATALOG IF NOT EXISTS {CATALOG_BT}")
+spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG_BT}.{SCHEMA_BT}")
+spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOG_BT}.{SCHEMA_BT}.`{VOLUME}`")
 print("Catalog, schema, and volume confirmed.")
 
 # COMMAND ----------
@@ -122,8 +117,7 @@ TOOL_FIXTURES = {
     },
 }
 
-fixtures_path = f"{VOLUME_PATH}/tool_fixtures.json"
-with open(fixtures_path, "w") as f:
+with open(TOOL_FIXTURES_PATH, "w") as f:
     json.dump(TOOL_FIXTURES, f, indent=2)
 
 print(f"Wrote tool_fixtures.json ({len(TOOL_FIXTURES['threat_intel'])} threat intel, "
@@ -451,8 +445,7 @@ SAMPLE_ALERTS = [
     },
 ]
 
-alerts_path = f"{VOLUME_PATH}/sample_alerts.json"
-with open(alerts_path, "w") as f:
+with open(SAMPLE_ALERTS_PATH, "w") as f:
     json.dump(SAMPLE_ALERTS, f, indent=2)
 
 benign_count = sum(1 for a in SAMPLE_ALERTS if a["expected_verdict"] == "benign")
@@ -488,9 +481,8 @@ alerts_schema = StructType([
 ])
 
 alerts_df = spark.createDataFrame(SAMPLE_ALERTS, schema=alerts_schema)
-alerts_table = f"{CATALOG}.{SCHEMA}.sample_alerts"
-alerts_df.write.mode("overwrite").saveAsTable(alerts_table)
-print(f"Wrote table {alerts_table} ({alerts_df.count()} rows)")
+alerts_df.write.mode("overwrite").saveAsTable(ALERTS_TABLE_BT_FQN)
+print(f"Wrote table {ALERTS_TABLE_FQN} ({alerts_df.count()} rows)")
 
 # COMMAND ----------
 
@@ -677,16 +669,13 @@ for (sev, verd), cnt in sorted(coverage.items()):
 
 # COMMAND ----------
 
-eval_path = f"{VOLUME_PATH}/eval_dataset.json"
-with open(eval_path, "w") as f:
+with open(EVAL_DATASET_PATH, "w") as f:
     json.dump(eval_dataset, f, indent=2)
-print(f"Wrote {eval_path}")
+print(f"Wrote {EVAL_DATASET_PATH}")
 
-# Write to UC table
 eval_df = spark.createDataFrame(eval_dataset)
-eval_table = f"{CATALOG}.{SCHEMA}.eval_dataset"
-eval_df.write.mode("overwrite").saveAsTable(eval_table)
-print(f"Wrote table {eval_table} ({eval_df.count()} rows)")
+eval_df.write.mode("overwrite").saveAsTable(EVAL_TABLE_BT_FQN)
+print(f"Wrote table {EVAL_TABLE_FQN} ({eval_df.count()} rows)")
 
 # COMMAND ----------
 
@@ -704,18 +693,18 @@ print(f"  Schema:        {CATALOG}.{SCHEMA}")
 print(f"  Volume:        {VOLUME_PATH}")
 print()
 print("  Files written:")
-print(f"    - {VOLUME_PATH}/tool_fixtures.json")
+print(f"    - {TOOL_FIXTURES_PATH}")
 print(f"      {len(TOOL_FIXTURES['threat_intel'])} threat intel entries")
 print(f"      {len(TOOL_FIXTURES['user_history'])} user history entries")
 print(f"      {len(TOOL_FIXTURES['asset_criticality'])} asset criticality entries")
 print(f"      {len(TOOL_FIXTURES['log_search'])} log search hosts")
-print(f"    - {VOLUME_PATH}/sample_alerts.json")
+print(f"    - {SAMPLE_ALERTS_PATH}")
 print(f"      {len(SAMPLE_ALERTS)} alerts ({benign_count}B / {suspicious_count}S / {malicious_count}M)")
-print(f"    - {VOLUME_PATH}/eval_dataset.json")
+print(f"    - {EVAL_DATASET_PATH}")
 print(f"      {len(eval_dataset)} eval examples")
 print()
 print("  Tables written:")
-print(f"    - {CATALOG}.{SCHEMA}.sample_alerts ({len(SAMPLE_ALERTS)} rows)")
-print(f"    - {CATALOG}.{SCHEMA}.eval_dataset ({len(eval_dataset)} rows)")
+print(f"    - {ALERTS_TABLE_FQN} ({len(SAMPLE_ALERTS)} rows)")
+print(f"    - {EVAL_TABLE_FQN} ({len(eval_dataset)} rows)")
 print()
 print("=" * 60)

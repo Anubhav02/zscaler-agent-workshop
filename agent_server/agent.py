@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import Any, AsyncGenerator, Sequence, TypedDict
 
 import mlflow
@@ -27,7 +28,37 @@ logger = logging.getLogger(__name__)
 mlflow.langchain.autolog()
 logging.getLogger("mlflow.utils.autologging_utils").setLevel(logging.ERROR)
 
-LLM_ENDPOINT_NAME = "databricks-claude-sonnet-4-5"
+# Pin traces to a specific MLflow experiment when MLFLOW_EXPERIMENT_NAME is set.
+# Without this, the deployed app logs to the App SP's default experiment, which
+# is separate from the workshop eval experiment.
+_EXPERIMENT_NAME = os.getenv("MLFLOW_EXPERIMENT_NAME")
+if _EXPERIMENT_NAME:
+    try:
+        mlflow.set_experiment(_EXPERIMENT_NAME)
+        logger.info("MLflow experiment pinned to %s", _EXPERIMENT_NAME)
+    except Exception as e:
+        logger.warning("Could not set MLflow experiment %s: %s", _EXPERIMENT_NAME, e)
+
+# LLM endpoint is configurable via the LLM_ENDPOINT_NAME env var (set in
+# app.yaml). The default mirrors the widget default in notebooks/00_config.py.
+LLM_ENDPOINT_NAME = os.getenv("LLM_ENDPOINT_NAME", "databricks-claude-sonnet-4-5")
+PROMPT_ALIAS = os.getenv("AGENT_PROMPT_VERSION", "v1")
+DATABRICKS_HOST = (os.getenv("DATABRICKS_HOST") or "").rstrip("/")
+
+
+def _build_trace_url(trace_id: str) -> str | None:
+    """Build a deep link to the trace in the Databricks MLflow UI."""
+    if not trace_id or not DATABRICKS_HOST:
+        return None
+    host = DATABRICKS_HOST if DATABRICKS_HOST.startswith("http") else f"https://{DATABRICKS_HOST}"
+    try:
+        if _EXPERIMENT_NAME:
+            exp = mlflow.get_experiment_by_name(_EXPERIMENT_NAME)
+            if exp:
+                return f"{host}/ml/experiments/{exp.experiment_id}/traces?selectedTraceId={trace_id}"
+    except Exception:
+        pass
+    return f"{host}/ml/traces/{trace_id}"
 
 _checkpointer = MemorySaver()
 _store = InMemoryStore()
@@ -63,7 +94,29 @@ async def invoke_handler(request: ResponsesAgentRequest) -> ResponsesAgentRespon
         async for event in stream_handler(request)
         if event.type == "response.output_item.done"
     ]
-    return ResponsesAgentResponse(output=outputs)
+
+    # Surface the trace ID + a deep-link to the workshop UI so the user can jump
+    # straight to the trace in MLflow without searching.
+    custom_outputs: dict[str, Any] = {"prompt_alias": PROMPT_ALIAS}
+    try:
+        trace_id = None
+        for fn_name in ("get_last_active_trace_id", "last_active_trace_id"):
+            fn = getattr(mlflow, fn_name, None)
+            if callable(fn):
+                trace_id = fn()
+                if trace_id:
+                    break
+        if trace_id:
+            custom_outputs["trace_id"] = trace_id
+            url = _build_trace_url(trace_id)
+            if url:
+                custom_outputs["trace_url"] = url
+        if _EXPERIMENT_NAME:
+            custom_outputs["experiment_name"] = _EXPERIMENT_NAME
+    except Exception as e:
+        logger.warning("trace metadata capture failed: %s", e)
+
+    return ResponsesAgentResponse(output=outputs, custom_outputs=custom_outputs)
 
 
 @stream()

@@ -1,35 +1,110 @@
 bundle:
   name: zscaler_triage_agent
 
+# All workshop names are bundle variables. Override per environment in
+# `targets.<name>.variables`, on the CLI with `--var key=value`, or via the
+# `BUNDLE_VAR_<key>` env vars. The widget defaults in `notebooks/00_config.py`
+# should match these defaults so interactive runs and bundle deploys agree.
 variables:
   catalog:
     description: "UC catalog for workshop data"
-    default: "catalog_5ae8fj_wikrnw"
+    default: "zscaler-demo"
   schema:
     description: "UC schema for workshop data"
-    default: "zs_workshop"
+    default: "zscaler_workshop"
   volume:
-    description: "UC volume for fixture files"
-    default: "datasets"
+    description: "UC volume for fixture / dataset files"
+    default: "workshop_data"
+  llm_endpoint:
+    description: "Databricks LLM serving endpoint used by the agent and eval-data generation"
+    default: "databricks-claude-sonnet-4-5"
+  app_name:
+    description: "Databricks App name"
+    default: "zscaler-triage-agent"
+  prompt_name:
+    description: "Prompt registry name (table component under {catalog}.{schema})"
+    default: "triage_agent_prompt"
+  experiment_name:
+    description: "MLflow experiment subdir under /Users/<current_user>/"
+    default: "zscaler-triage-agent-eval"
 
 resources:
   jobs:
     setup_data:
       name: "zscaler-workshop-setup-data"
+      # Run on serverless compute (no new_cluster spec).
       tasks:
         - task_key: "generate_all_data"
           notebook_task:
-            notebook_path: ./notebooks/00_setup_data.py
+            notebook_path: ./notebooks/01_setup_data.py
             base_parameters:
               catalog: "${var.catalog}"
               schema: "${var.schema}"
               volume: "${var.volume}"
-          new_cluster:
-            spark_version: "16.2.x-scala2.12"
-            num_workers: 0
-            node_type_id: "Standard_D4ds_v5"
-            spark_conf:
-              "spark.master": "local[*]"
+              llm_endpoint: "${var.llm_endpoint}"
+              app_name: "${var.app_name}"
+              prompt_name: "${var.prompt_name}"
+              experiment_name: "${var.experiment_name}"
+
+    evaluate_and_optimize:
+      name: "zscaler-workshop-evaluate-and-optimize"
+      # Sequential workshop flow: V1 eval -> GEPA optimize -> comparison eval -> redeploy.
+      # Each task notebook %run's ./02a_setup_and_agent for shared imports/scorers/agent.
+      # Run on serverless compute (no new_cluster spec).
+      tasks:
+        - task_key: "evaluate_v1"
+          notebook_task:
+            notebook_path: ./notebooks/02c_evaluate_v1.py
+            base_parameters:
+              catalog: "${var.catalog}"
+              schema: "${var.schema}"
+              volume: "${var.volume}"
+              llm_endpoint: "${var.llm_endpoint}"
+              app_name: "${var.app_name}"
+              prompt_name: "${var.prompt_name}"
+              experiment_name: "${var.experiment_name}"
+
+        - task_key: "optimize_prompt"
+          depends_on:
+            - task_key: "evaluate_v1"
+          notebook_task:
+            notebook_path: ./notebooks/02d_optimize_prompt.py
+            base_parameters:
+              catalog: "${var.catalog}"
+              schema: "${var.schema}"
+              volume: "${var.volume}"
+              llm_endpoint: "${var.llm_endpoint}"
+              app_name: "${var.app_name}"
+              prompt_name: "${var.prompt_name}"
+              experiment_name: "${var.experiment_name}"
+
+        - task_key: "evaluate_and_compare"
+          depends_on:
+            - task_key: "optimize_prompt"
+          notebook_task:
+            notebook_path: ./notebooks/02e_evaluate_and_compare.py
+            base_parameters:
+              catalog: "${var.catalog}"
+              schema: "${var.schema}"
+              volume: "${var.volume}"
+              llm_endpoint: "${var.llm_endpoint}"
+              app_name: "${var.app_name}"
+              prompt_name: "${var.prompt_name}"
+              experiment_name: "${var.experiment_name}"
+
+        - task_key: "redeploy_app"
+          depends_on:
+            - task_key: "evaluate_and_compare"
+          notebook_task:
+            notebook_path: ./notebooks/02f_redeploy_app.py
+            base_parameters:
+              catalog: "${var.catalog}"
+              schema: "${var.schema}"
+              volume: "${var.volume}"
+              llm_endpoint: "${var.llm_endpoint}"
+              app_name: "${var.app_name}"
+              prompt_name: "${var.prompt_name}"
+              experiment_name: "${var.experiment_name}"
 
 targets:
   dev:
